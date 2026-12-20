@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Трекер привычек</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:var(--tg-theme-bg-color,#fff);
+  --bg2:var(--tg-theme-secondary-bg-color,#f2f2f7);
+  --text:var(--tg-theme-text-color,#000);
+  --hint:var(--tg-theme-hint-color,#8e8e93);
+  --accent:var(--tg-theme-button-color,#2481cc);
+  --accent-text:var(--tg-theme-button-text-color,#fff);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,system-ui,sans-serif;background:var(--bg2);color:var(--text);padding:12px 12px 60px}
+.tabs{display:flex;gap:6px;background:var(--bg);padding:4px;border-radius:12px;margin-bottom:12px}
+.tabs button{flex:1;border:0;background:none;color:var(--text);padding:9px;border-radius:9px;font-size:15px}
+.tabs button.on{background:var(--accent);color:var(--accent-text)}
+.nav{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.nav button{border:0;background:var(--bg);color:var(--accent);width:42px;height:36px;border-radius:10px;font-size:20px}
+.nav b{font-size:17px}
+.card{background:var(--bg);border-radius:12px;padding:12px;margin-bottom:10px}
+h3{font-size:15px;margin-bottom:8px}
+.item{display:flex;align-items:center;gap:10px;padding:8px 0}
+.item+.item{border-top:1px solid var(--bg2)}
+.row{display:flex;align-items:center;gap:8px}
+.grow{flex:1;min-width:0}
+.check{width:32px;height:32px;border-radius:50%;border:2px solid var(--accent);background:none;color:var(--accent-text);font-size:17px;flex-shrink:0}
+.check.on{background:var(--accent)}
+.del{border:0;background:none;color:var(--hint);font-size:24px;width:28px;flex-shrink:0}
+.hint{color:var(--hint);font-size:13px}
+input,select{width:100%;font-size:16px;padding:9px 10px;border-radius:9px;border:0;background:var(--bg2);color:var(--text)}
+.btn{border:0;background:var(--accent);color:var(--accent-text);border-radius:9px;padding:9px 14px;font-size:16px;flex-shrink:0}
+.small{padding:6px 10px;font-size:14px}
+.num{width:72px;padding:6px;text-align:center}
+.form{display:grid;gap:8px}
+.bar{height:8px;background:var(--bg2);border-radius:4px;overflow:hidden;margin:6px 0}
+.bar i{display:block;height:100%;background:var(--accent)}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.wd{text-align:center;font-size:11px}
+.cell{aspect-ratio:1;border-radius:6px;position:relative;border:0;background:var(--bg2);color:var(--text);font-size:11px}
+.cell span{position:absolute;inset:0;background:var(--accent);border-radius:6px}
+.cell em{position:relative;font-style:normal}
+.cell.sel{outline:2px solid var(--accent);outline-offset:1px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#000c;color:#fff;padding:8px 14px;border-radius:10px;font-size:14px;opacity:0;transition:.3s;pointer-events:none}
+</style>
+</head>
+<body>
+<div class="tabs">
+  <button data-act="tab" data-tab="day">День</button>
+  <button data-act="tab" data-tab="month">Месяц</button>
+  <button data-act="tab" data-tab="year">Год</button>
+</div>
+<p class="hint" id="mode" style="margin-bottom:8px"></p>
+<div id="app"></div>
+<div id="toast"></div>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+const useCloud = !!(tg && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast('6.9'));
+if (!useCloud) document.getElementById('mode').textContent = 'Открыто не в Telegram — данные сохраняются только в этом браузере';
+
+// ---------- хранилище ----------
+const cache = {};
+let broken = false;
+const parse = s => { try { return s ? JSON.parse(s) : null } catch (e) { return null } };
+function load(keys) {
+  const need = keys.filter(k => !(k in cache));
+  if (!need.length) return Promise.resolve();
+  return new Promise(res => {
+    if (useCloud) {
+      tg.CloudStorage.getItems(need, (err, vals) => {
+        if (err) { broken = true; toast('Не удалось загрузить данные'); return res(); }
+        need.forEach(k => cache[k] = parse(vals && vals[k]));
+        res();
+      });
+    } else { need.forEach(k => cache[k] = parse(localStorage.getItem(k))); res(); }
+  });
+}
+function save(k) {
+  if (broken) return toast('Данные не загрузились — перезапусти приложение');
+  const s = JSON.stringify(cache[k]);
+  if (s.length > 4096) return toast('Слишком много данных в одной записи');
+  if (useCloud) tg.CloudStorage.setItem(k, s, err => { if (err) toast('Не сохранилось') });
+  else localStorage.setItem(k, s);
+}
+
+// ---------- помощники ----------
+const MON = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+const MON_G = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+const WD = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+const pad = n => String(n).padStart(2, '0');
+const mkey = (y, m) => `c_${y}_${pad(m + 1)}`;   // отметки привычек за месяц
+const gmkey = (y, m) => `gm_${y}_${pad(m + 1)}`; // цели месяца
+const gykey = y => `gy_${y}`;                    // цели года
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(t) { const el = $('#toast'); el.textContent = t; el.style.opacity = 1; clearTimeout(toast.t); toast.t = setTimeout(() => el.style.opacity = 0, 2500); }
+function haptic() { try { tg && tg.HapticFeedback && tg.HapticFeedback.selectionChanged() } catch (e) {} }
+function ask(msg) { return new Promise(r => { if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast('6.2')) tg.showConfirm(msg, r); else r(confirm(msg)); }); }
+
+const today = new Date(); today.setHours(0, 0, 0, 0);
+const S = { tab: 'day', day: new Date(today), y: today.getFullYear(), m: today.getMonth() };
+const app = $('#app');
+
+function elapsed(y, m) { // сколько дней месяца уже прошло
+  const n = new Date(y, m + 1, 0).getDate(), ty = today.getFullYear(), tm = today.getMonth();
+  if (y < ty || (y === ty && m < tm)) return n;
+  if (y === ty && m === tm) return today.getDate();
+  return 0;
+}
+function isDone(id, d) {
+  const c = cache[mkey(d.getFullYear(), d.getMonth())];
+  if (c === undefined) return false;
+  return !!(c && c[id] && c[id].includes(d.getDate()));
+}
+function streak(id, d) {
+  const x = new Date(d); let n = 0;
+  if (!isDone(id, x)) x.setDate(x.getDate() - 1);
+  while (isDone(id, x)) { n++; x.setDate(x.getDate() - 1); }
+  return n;
+}
+const nav = label => `<div class="nav"><button data-act="prev">‹</button><b>${label}</b><button data-act="next">›</button></div>`;
+
+function goalHTML(g, kind, sub, linked = 0) {
+  const cur = (+g.cur || 0) + linked, p = g.target ? Math.min(100, Math.round(cur / g.target * 100)) : 0;
+  return `<div class="item"><div class="grow">
+    <div>${p >= 100 ? '✅ ' : ''}${esc(g.name)}</div>${sub ? `<div class="hint">${sub}</div>` : ''}
+    <div class="bar"><i style="width:${p}%"></i></div>
+    <div class="row"><input class="num" type="number" inputmode="decimal" value="${+g.cur || 0}" data-kind="${kind}" data-id="${g.id}">
+    <span class="hint grow">${linked ? `+ ${linked} из месяцев ` : ''}из ${g.target} · ${p}%</span>
+    <button class="btn small" data-act="inc" data-kind="${kind}" data-id="${g.id}">+1</button></div>
+  </div><button class="del" data-act="delGoal" data-kind="${kind}" data-id="${g.id}">×</button></div>`;
+}
+
+// ---------- экраны ----------
+async function renderDay() {
+  const d = S.day, y = d.getFullYear(), m = d.getMonth(), dd = d.getDate(), prev = new Date(y, m - 1, 1);
+  await load(['habits', mkey(y, m), mkey(prev.getFullYear(), prev.getMonth())]);
+  const habits = cache.habits || [], c = cache[mkey(y, m)] || {};
+  const isToday = d.getTime() === today.getTime();
+  let h = nav(`${isToday ? 'Сегодня, ' : WD[(d.getDay() + 6) % 7] + ', '}${dd} ${MON_G[m]}`);
+  h += '<div class="card">';
+  if (!habits.length) h += '<p class="hint">Добавь первую привычку ниже</p>';
+  habits.forEach(x => {
+    const done = (c[x.id] || []).includes(dd);
+    h += `<div class="item"><button class="check ${done ? 'on' : ''}" data-act="toggle" data-id="${x.id}">${done ? '✓' : ''}</button>
+      <div class="grow"><div>${esc(x.name)}</div><div class="hint">🔥 ${streak(x.id, d)} дн. подряд</div></div>
+      <button class="del" data-act="delHabit" data-id="${x.id}">×</button></div>`;
+  });
+  h += `</div><div class="card"><div class="row"><input id="newHabit" placeholder="Новая привычка"><button class="btn" data-act="addHabit">+</button></div></div>`;
+  // календарь месяца
+  const n = new Date(y, m + 1, 0).getDate(), first = (new Date(y, m, 1).getDay() + 6) % 7;
+  h += `<div class="card"><h3>${MON[m]}: выполнение по дням</h3><div class="grid">${WD.map(w => `<div class="hint wd">${w}</div>`).join('')}`;
+  for (let i = 0; i < first; i++) h += '<div></div>';
+  for (let i = 1; i <= n; i++) {
+    const cnt = habits.filter(x => (c[x.id] || []).includes(i)).length, p = habits.length ? cnt / habits.length : 0;
+    h += `<button class="cell${i === dd ? ' sel' : ''}" data-act="goDay" data-d="${i}"><span style="opacity:${p}"></span><em>${i}</em></button>`;
+  }
+  app.innerHTML = h + '</div></div>';
+}
+
+async function renderMonth() {
+  const { y, m } = S, k = gmkey(y, m), ky = gykey(y);
+  await load([k, ky, mkey(y, m), 'habits']);
+  const goals = cache[k] || [], yg = cache[ky] || [];
+  let h = nav(`${MON[m]} ${y}`) + '<div class="card"><h3>Цели на месяц</h3>';
+  if (!goals.length) h += '<p class="hint">Пока нет целей</p>';
+  goals.forEach(g => { const par = yg.find(x => x.id === g.parent); h += goalHTML(g, 'm', par ? '→ ' + esc(par.name) : ''); });
+  h += `</div><div class="card form"><h3>Новая цель</h3>
+    <input id="gName" placeholder="Например: прочитать книги">
+    <input id="gTarget" type="number" inputmode="decimal" placeholder="Сколько (например 4)">`;
+  if (yg.length) h += `<select id="gParent"><option value="">Не связана с годовой целью</option>${yg.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select>`;
+  h += `<button class="btn" data-act="addGoal" data-kind="m">Добавить</button></div>`;
+  const habits = cache.habits || [], c = cache[mkey(y, m)] || {}, e = elapsed(y, m);
+  if (habits.length && e) {
+    h += '<div class="card"><h3>Привычки за месяц</h3>';
+    habits.forEach(x => {
+      const n = (c[x.id] || []).filter(d => d <= e).length, p = Math.round(n / e * 100);
+      h += `<div class="item"><div class="grow">${esc(x.name)}<div class="bar"><i style="width:${p}%"></i></div></div><span class="hint">${n}/${e}</span></div>`;
+    });
+    h += '</div>';
+  }
+  app.innerHTML = h;
+}
+
+async function renderYear() {
+  const y = S.y, ky = gykey(y), mk = [...Array(12)].map((_, i) => gmkey(y, i)), ck = [...Array(12)].map((_, i) => mkey(y, i));
+  await load([ky, 'habits', ...mk, ...ck]);
+  const yg = cache[ky] || [];
+  let h = nav(`${y} год`) + '<div class="card"><h3>Цели на год</h3>';
+  if (!yg.length) h += '<p class="hint">Пока нет целей</p>';
+  yg.forEach(g => {
+    const linked = mk.reduce((s, k) => s + (cache[k] || []).filter(x => x.parent === g.id).reduce((a, x) => a + (+x.cur || 0), 0), 0);
+    h += goalHTML(g, 'y', '', linked);
+  });
+  h += `</div><div class="card form"><h3>Новая цель на год</h3>
+    <input id="gName" placeholder="Например: прочитать 24 книги">
+    <input id="gTarget" type="number" inputmode="decimal" placeholder="Сколько всего">
+    <button class="btn" data-act="addGoal" data-kind="y">Добавить</button>
+    <p class="hint">Месячные цели можно привязать к годовой — их прогресс будет суммироваться сюда.</p></div>`;
+  const habits = cache.habits || [];
+  if (habits.length) {
+    h += '<div class="card"><h3>Привычки по месяцам</h3>';
+    for (let i = 0; i < 12; i++) {
+      const e = elapsed(y, i); if (!e) continue;
+      const c = cache[mkey(y, i)] || {}, done = habits.reduce((s, x) => s + (c[x.id] || []).filter(d => d <= e).length, 0);
+      const p = Math.round(done / (e * habits.length) * 100);
+      h += `<div class="item"><span style="width:84px">${MON[i]}</span><div class="grow"><div class="bar"><i style="width:${p}%"></i></div></div><span class="hint">${p}%</span></div>`;
+    }
+    h += '</div>';
+  }
+  app.innerHTML = h;
+}
+
+async function render() {
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  if (S.tab === 'day') await renderDay(); else if (S.tab === 'month') await renderMonth(); else await renderYear();
+}
+const goalKey = kind => kind === 'm' ? gmkey(S.y, S.m) : gykey(S.y);
+
+// ---------- действия ----------
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const a = b.dataset.act, id = b.dataset.id, kind = b.dataset.kind;
+  if (a === 'tab') S.tab = b.dataset.tab;
+  else if (a === 'prev' || a === 'next') {
+    const s = a === 'next' ? 1 : -1;
+    if (S.tab === 'day') S.day.setDate(S.day.getDate() + s);
+    else if (S.tab === 'month') { S.m += s; if (S.m < 0) { S.m = 11; S.y-- } if (S.m > 11) { S.m = 0; S.y++ } }
+    else S.y += s;
+  }
+  else if (a === 'goDay') S.day = new Date(S.day.getFullYear(), S.day.getMonth(), +b.dataset.d);
+  else if (a === 'toggle') {
+    const d = S.day, k = mkey(d.getFullYear(), d.getMonth()), dd = d.getDate();
+    const c = cache[k] || {}, arr = c[id] || [], i = arr.indexOf(dd);
+    if (i >= 0) arr.splice(i, 1); else arr.push(dd);
+    c[id] = arr; cache[k] = c; save(k);
+  }
+  else if (a === 'addHabit') {
+    const v = $('#newHabit').value.trim(); if (!v) return;
+    cache.habits = [...(cache.habits || []), { id: uid(), name: v }]; save('habits');
+  }
+  else if (a === 'delHabit') {
+    if (!await ask('Удалить привычку?')) return;
+    cache.habits = cache.habits.filter(x => x.id !== id); save('habits');
+  }
+  else if (a === 'addGoal') {
+    const name = $('#gName').value.trim(), t = +$('#gTarget').value;
+    if (!name || !(t > 0)) return toast('Введи название и число');
+    const k = goalKey(kind), g = { id: uid(), name, target: t, cur: 0 };
+    if (kind === 'm') { const p = $('#gParent'); if (p && p.value) g.parent = p.value; }
+    cache[k] = [...(cache[k] || []), g]; save(k);
+  }
+  else if (a === 'inc') { const k = goalKey(kind), g = cache[k].find(x => x.id === id); g.cur = (+g.cur || 0) + 1; save(k); }
+  else if (a === 'delGoal') {
+    if (!await ask('Удалить цель?')) return;
+    const k = goalKey(kind); cache[k] = cache[k].filter(x => x.id !== id); save(k);
+  }
+  haptic(); render();
+});
+document.addEventListener('change', e => {
+  const t = e.target; if (!t.classList.contains('num')) return;
+  const k = goalKey(t.dataset.kind), g = cache[k].find(x => x.id === t.dataset.id);
+  g.cur = +t.value || 0; save(k); render();
+});
+
+render();
+</script>
+</body>
+</html>
