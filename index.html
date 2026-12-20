@@ -224,4 +224,375 @@ const dayLabel = d => `${d.getTime() === today.getTime() ? 'Сегодня' : WD
 function ring(p, label) {
   const r = 48, C = 2 * Math.PI * r;
   return `<div class="ring"><svg width="112" height="112" viewBox="0 0 112 112">
-    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#22e3a0"/>
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#22e3a0"/></linearGradient></defs>
+    <circle cx="56" cy="56" r="${r}" fill="none" stroke="#262633" stroke-width="10"/>
+    <circle cx="56" cy="56" r="${r}" fill="none" stroke="url(#g)" stroke-width="10" stroke-linecap="round"
+      stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - p / 100)}" stroke-opacity="${p ? 1 : 0}" style="filter:drop-shadow(0 0 6px #22e3a0aa)"/>
+  </svg><div class="v"><b>${p}%</b><span>${label}</span></div></div>`;
+}
+
+function goalCard(g, kind, sub, linked = 0) {
+  const cur = (+g.cur || 0) + linked, p = pct(cur, g.target);
+  return `<div class="card goal ${p >= 100 ? 'win' : ''}" data-act="editGoal" data-kind="${kind}" data-id="${g.id}">
+    <div class="gtop"><div class="grow"><div class="gname">${p >= 100 ? '🏆 ' : ''}${esc(g.name)}</div>${sub ? `<div class="gpar">${sub}</div>` : ''}</div><div class="gpct">${p}%</div></div>
+    <div class="bar"><i style="width:${p}%"></i></div>
+    <div class="gbot"><div class="gval"><b>${fmt(cur)}</b> из ${fmt(g.target)}${linked ? ` · ${fmt(linked)} из месяцев` : ''}</div>
+    <button class="pill" data-act="inc" data-kind="${kind}" data-id="${g.id}">+1</button></div></div>`;
+}
+
+// ---------- экран «День» ----------
+async function renderDay() {
+  const d = S.day, y = d.getFullYear(), m = d.getMonth(), dd = d.getDate(), prev = new Date(y, m - 1, 1);
+  await load(['habits', mkey(y, m), mkey(prev.getFullYear(), prev.getMonth()), ...tkeys(y, m)]);
+  const all = cache.habits || [], c = cache[mkey(y, m)] || {};
+  const habits = S.edit ? all : all.filter(x => sched(x, d));
+  const tasks = tasksOf(y, m, dd);
+  const st = dayStat(y, m, dd), p = pct(st.done, st.total);
+  const best = all.reduce((mx, x) => Math.max(mx, streak(x, d)), 0);
+  const n = new Date(y, m + 1, 0).getDate();
+  let perfect = 0;
+  for (let i = 1; i <= n; i++) { const s = dayStat(y, m, i); if (s.total && s.done === s.total) perfect++; }
+
+  let h = nav(dayLabel(d));
+  h += `<div class="hero">${ring(p, 'за день')}<div class="stats">
+    <div class="stat"><b>${st.done}/${st.total}</b><span>дел выполнено</span></div>
+    <div class="stat"><b>🔥 ${best}</b><span>лучшая серия</span></div>
+    ${st.total && p === 100 ? '<div class="perfect">✨ Идеальный день!</div>' : `<div class="stat"><b>✨ ${perfect}</b><span>идеальных дней в месяце</span></div>`}
+  </div></div>`;
+
+  if (!all.length && !tasks.length) {
+    h += '<div class="sec"><h2>Привычки и задачи</h2></div><div class="empty">Нажми <b>+</b> внизу, чтобы добавить привычку или задачу</div>';
+  } else {
+    if (all.length) {
+      h += `<div class="sec"><h2>Привычки</h2><button data-act="edit">${S.edit ? 'Готово' : 'Изменить'}</button></div>`;
+      if (!habits.length) h += '<div class="mini">Сегодня по расписанию привычек нет 🌿</div>';
+      habits.forEach(x => {
+        const col = x.color || COLORS[0], on = (c[x.id] || []).includes(dd), s = streak(x, d);
+        const days = x.days && x.days.length < 7 ? x.days.map(i => WD[i]).join(', ') : '';
+        const sub = S.edit ? (days || 'Каждый день') : (s ? `<span class="fire">🔥 ${s}</span> ${plural(s)} подряд` : 'Начни серию сегодня') + (days ? ` · ${days}` : '');
+        h += `<div class="habit ${on && !S.edit ? 'done' : ''}" style="--c:${col}" data-act="tapHabit" data-id="${x.id}">
+          <div class="ico" style="background:${hexA(col, .18)}">${x.emoji || '✅'}</div>
+          <div class="grow"><div class="hname">${esc(x.name)}</div><div class="hsub">${sub}</div></div>
+          ${S.edit ? '<div class="tick edit">✎</div>' : `<div class="tick">${on ? '✓' : ''}</div>`}
+        </div>`;
+      });
+    }
+    h += `<div class="sec"><h2>Задачи</h2>${!all.length && tasks.length ? `<button data-act="edit">${S.edit ? 'Готово' : 'Изменить'}</button>` : ''}</div>`;
+    if (!tasks.length) h += '<div class="mini">На этот день задач нет</div>';
+    tasks.forEach((t, i) => {
+      h += `<div class="task ${t.d ? 'done' : ''}" data-act="tapTask" data-i="${i}">
+        <div class="box">${t.d ? '✓' : ''}</div><div class="grow tname">${esc(t.t)}</div>${S.edit ? '<span class="tedit">✎</span>' : ''}</div>`;
+    });
+  }
+
+  if (all.length || tasks.length) {
+    const first = (new Date(y, m, 1).getDay() + 6) % 7;
+    h += `<div class="sec"><h2>${MON[m]}</h2></div><div class="card"><div class="grid">${WD.map(w => `<div class="wd">${w}</div>`).join('')}`;
+    for (let i = 0; i < first; i++) h += '<div></div>';
+    for (let i = 1; i <= n; i++) {
+      const s = dayStat(y, m, i), fr = s.total ? s.done / s.total : 0;
+      const isT = y === today.getFullYear() && m === today.getMonth() && i === today.getDate();
+      h += `<button class="cell${i === dd ? ' sel' : ''}${fr === 1 ? ' full' : ''}${isT ? ' today' : ''}" data-act="goDay" data-d="${i}"><span style="opacity:${fr}"></span><em>${i}</em></button>`;
+    }
+    h += '</div></div>';
+  }
+  app.innerHTML = h;
+}
+
+// ---------- экран «Мысли» ----------
+async function renderNotes() {
+  const d = S.day, k = nkey(d);
+  await load([k]);
+  const note = cache[k] || { m: null, t: '' };
+  let h = nav(dayLabel(d));
+  h += `<div class="card"><div class="lbl" style="margin-bottom:12px">Как прошёл день?</div>
+    <div class="moods">${MOODS.map((e, i) => `<button data-act="mood" data-v="${i}" class="${note.m === i ? 'on' : ''}">${e}</button>`).join('')}</div></div>`;
+  h += `<div class="card"><textarea id="note" maxlength="3500" placeholder="Мысли, итоги дня, за что благодарен, что понял…">${esc(note.t || '')}</textarea>
+    <div class="saved" id="saved">${note.t ? 'Сохранено ✓' : 'Сохраняется автоматически'}</div></div>`;
+  app.innerHTML = h;
+
+  const keys = (await allKeys()).filter(x => /^n_\d{4}_\d\d_\d\d$/.test(x) && x !== k).sort().reverse().slice(0, 15);
+  await load(keys);
+  const items = keys.filter(x => cache[x] && (cache[x].t || cache[x].m != null));
+  if (!items.length || S.tab !== 'notes' || nkey(S.day) !== k) return;
+  let list = '<div class="sec"><h2>Прошлые записи</h2></div>';
+  items.forEach(x => {
+    const [, Y, M, D] = x.split('_'), n = cache[x];
+    list += `<div class="card" data-act="openNote" data-k="${x}"><div class="etop"><b>${+D} ${MON_G[+M - 1]} ${Y}</b><span>${n.m != null ? MOODS[n.m] : ''}</span></div>
+      ${n.t ? `<div class="etext">${esc(n.t.slice(0, 140))}${n.t.length > 140 ? '…' : ''}</div>` : ''}</div>`;
+  });
+  app.insertAdjacentHTML('beforeend', list);
+}
+function saveNote(k) {
+  const n = cache[k];
+  if (!n || (!n.t && n.m == null)) removeKey(k); else save(k);
+  const s = $('#saved'); if (s) s.textContent = 'Сохранено ✓';
+  S.nt = null;
+}
+function flushNote() { if (S.nt) { clearTimeout(S.nt); saveNote(S.ntk); } }
+
+// ---------- экран «Месяц» ----------
+async function renderMonth() {
+  const { y, m } = S, k = gmkey(y, m), ky = gykey(y);
+  await load([k, ky, mkey(y, m), 'habits', ...tkeys(y, m)]);
+  const goals = cache[k] || [], yg = cache[ky] || [], habits = cache.habits || [], e = elapsed(y, m), n = new Date(y, m + 1, 0).getDate();
+  const hm = habitMonth(y, m), hp = pct(hm.dn, hm.sc);
+  const won = goals.filter(g => pct(+g.cur || 0, g.target) >= 100).length;
+  let perfect = 0, tAll = 0, tDone = 0;
+  for (let i = 1; i <= n; i++) {
+    const ts = tasksOf(y, m, i); tAll += ts.length; tDone += ts.filter(t => t.d).length;
+    if (i <= e) { const s = dayStat(y, m, i); if (s.total && s.done === s.total) perfect++; }
+  }
+
+  let h = nav(`${MON[m]} ${y}`);
+  h += `<div class="hero">${ring(hp, 'привычки')}<div class="stats">
+    <div class="stat"><b>🏆 ${won}/${goals.length}</b><span>целей выполнено</span></div>
+    <div class="stat"><b>📌 ${tDone}/${tAll}</b><span>задач сделано</span></div>
+    <div class="stat"><b>✨ ${perfect}</b><span>идеальных дней</span></div></div></div>`;
+  h += '<div class="sec"><h2>Цели месяца</h2></div>';
+  if (!goals.length) h += '<div class="empty">Нажми <b>+</b>, чтобы поставить цель на месяц</div>';
+  goals.forEach(g => { const par = yg.find(x => x.id === g.parent); h += goalCard(g, 'm', par ? '↗ ' + esc(par.name) : ''); });
+  if (habits.length && e) {
+    h += '<div class="sec"><h2>Привычки за месяц</h2></div><div class="card">';
+    habits.forEach(x => {
+      const col = x.color || COLORS[0], r = habitMonth(y, m, [x]), p = pct(r.dn, r.sc);
+      h += `<div class="mrow"><span style="width:26px;font-size:18px">${x.emoji || '✅'}</span><div class="bar"><i style="width:${p}%;background:${col};box-shadow:0 0 10px ${col}"></i></div><span style="width:42px;text-align:right">${r.sc ? p + '%' : '—'}</span></div>`;
+    });
+    h += '</div>';
+  }
+  app.innerHTML = h;
+}
+
+// ---------- экран «Год» ----------
+async function renderYear() {
+  const y = S.y, ky = gykey(y), mk = [...Array(12)].map((_, i) => gmkey(y, i)), ck = [...Array(12)].map((_, i) => mkey(y, i));
+  await load([ky, 'habits', ...mk, ...ck]);
+  const yg = cache[ky] || [], habits = cache.habits || [];
+  const linkedOf = g => mk.reduce((s, k) => s + (cache[k] || []).filter(x => x.parent === g.id).reduce((a, x) => a + (+x.cur || 0), 0), 0);
+  const pcts = yg.map(g => pct((+g.cur || 0) + linkedOf(g), g.target));
+  const avg = pcts.length ? Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length) : 0;
+  let dn = 0, sc = 0;
+  for (let i = 0; i < 12; i++) { const r = habitMonth(y, i); dn += r.dn; sc += r.sc; }
+
+  let h = nav(`${y} год`);
+  h += `<div class="hero">${ring(avg, 'цели года')}<div class="stats">
+    <div class="stat"><b>🏆 ${pcts.filter(p => p >= 100).length}/${yg.length}</b><span>целей выполнено</span></div>
+    <div class="stat"><b>${pct(dn, sc)}%</b><span>привычек за год</span></div></div></div>`;
+  h += '<div class="sec"><h2>Цели года</h2></div>';
+  if (!yg.length) h += '<div class="empty">Нажми <b>+</b>, чтобы поставить цель на год.<br>Месячные цели можно привязать к годовой — прогресс сложится сам.</div>';
+  yg.forEach(g => h += goalCard(g, 'y', '', linkedOf(g)));
+  if (habits.length && sc) {
+    h += '<div class="sec"><h2>Привычки по месяцам</h2></div><div class="card">';
+    for (let i = 0; i < 12; i++) {
+      if (!elapsed(y, i)) continue;
+      const r = habitMonth(y, i), p = pct(r.dn, r.sc);
+      h += `<div class="mrow"><span style="width:76px">${MON[i]}</span><div class="bar"><i style="width:${p}%"></i></div><span style="width:42px;text-align:right">${p}%</span></div>`;
+    }
+    h += '</div>';
+  }
+  app.innerHTML = h;
+}
+
+async function render() {
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  $('.fab').style.display = S.tab === 'notes' ? 'none' : '';
+  if (S.tab === 'day') await renderDay();
+  else if (S.tab === 'notes') await renderNotes();
+  else if (S.tab === 'month') await renderMonth();
+  else await renderYear();
+}
+const goalKey = kind => kind === 'm' ? gmkey(S.y, S.m) : gykey(S.y);
+
+// ---------- всплывающие формы ----------
+function openSheet(html) { $('#panel').innerHTML = html; $('#sheet').classList.add('open'); }
+function closeSheet() { $('#sheet').classList.remove('open'); }
+
+function addSheet() {
+  openSheet(`<h3>Добавить</h3>
+    <button class="choice" data-act="newHabit"><span>🔁</span><div><b>Привычка</b><small>Каждый день или по выбранным дням недели</small></div></button>
+    <button class="choice" data-act="newTask"><span>📌</span><div><b>Задача</b><small>Разовое дело на конкретную дату</small></div></button>`);
+}
+
+function habitSheet(x) {
+  S.draft = x ? { ...x, emoji: x.emoji || EMOJI[0], color: x.color || COLORS[0], days: x.days ? [...x.days] : [0, 1, 2, 3, 4, 5, 6] }
+              : { name: '', emoji: EMOJI[0], color: COLORS[0], days: [0, 1, 2, 3, 4, 5, 6] };
+  openSheet(`<h3>${x ? 'Привычка' : 'Новая привычка'}</h3>
+    <input id="fName" placeholder="Например: пить воду" value="${x ? esc(x.name) : ''}">
+    <div class="lbl">Дни недели</div>
+    <div class="days">${WD.map((w, i) => `<button data-act="pickD" data-v="${i}" class="${S.draft.days.includes(i) ? 'on' : ''}">${w}</button>`).join('')}</div>
+    <div class="lbl">Иконка</div>
+    <div class="emojis">${EMOJI.map(e => `<button data-act="pickE" data-v="${e}" class="${e === S.draft.emoji ? 'on' : ''}">${e}</button>`).join('')}</div>
+    <div class="lbl">Цвет</div>
+    <div class="colors">${COLORS.map(c => `<button data-act="pickC" data-v="${c}" style="background:${c}" class="${c === S.draft.color ? 'on' : ''}"></button>`).join('')}</div>
+    <button class="big" data-act="saveHabit">${x ? 'Сохранить' : 'Добавить'}</button>
+    ${x ? '<button class="danger" data-act="delHabit">Удалить привычку</button>' : ''}`);
+}
+
+function taskSheet(i) {
+  const d = S.day, t = i != null ? tasksOf(d.getFullYear(), d.getMonth(), d.getDate())[i] : null;
+  S.draft = { i, from: new Date(d) };
+  openSheet(`<h3>${t ? 'Задача' : 'Новая задача'}</h3>
+    <input id="fName" placeholder="Например: записаться к врачу" value="${t ? esc(t.t) : ''}">
+    <div class="lbl">Дата</div>
+    <input id="fDate" type="date" value="${iso(d)}">
+    <button class="big" data-act="saveTask">${t ? 'Сохранить' : 'Добавить'}</button>
+    ${t ? '<button class="ghost" data-act="taskTomorrow">Перенести на завтра →</button><button class="danger" data-act="delTask">Удалить задачу</button>' : ''}`);
+}
+
+async function putTask(from, i, to, text) {
+  let task = { t: text, d: 0 };
+  if (i != null) {
+    const fk = tkeyD(from), fo = cache[fk] || {}, fd = from.getDate();
+    task = fo[fd][i]; if (text != null) task.t = text;
+    if (to.getTime() === from.getTime()) { save(fk); return; }
+    fo[fd].splice(i, 1); if (!fo[fd].length) delete fo[fd];
+    cache[fk] = fo; save(fk); task.d = 0;
+  }
+  const tk = tkeyD(to); await load([tk]);
+  const o = cache[tk] || {}, td = to.getDate();
+  (o[td] = o[td] || []).push(task); cache[tk] = o; save(tk);
+}
+
+function goalSheet(kind, g) {
+  const yg = cache[gykey(S.y)] || [];
+  S.draft = { kind, id: g && g.id };
+  openSheet(`<h3>${g ? 'Цель' : kind === 'm' ? 'Цель на ' + MON[S.m].toLowerCase() : 'Цель на ' + S.y + ' год'}</h3>
+    <div class="lbl">Название</div>
+    <input id="fName" placeholder="${kind === 'm' ? 'Например: прочитать книги' : 'Например: прочитать 24 книги'}" value="${g ? esc(g.name) : ''}">
+    <div class="lbl">Сколько нужно</div>
+    <input id="fTarget" type="number" inputmode="decimal" placeholder="Например: 4" value="${g ? g.target : ''}">
+    ${g ? `<div class="lbl">${kind === 'y' ? 'Прогресс (без учёта месячных целей)' : 'Сделано сейчас'}</div><input id="fCur" type="number" inputmode="decimal" value="${+g.cur || 0}">` : ''}
+    ${kind === 'm' && yg.length ? `<div class="lbl">Часть годовой цели</div><select id="fParent"><option value="">Нет</option>${yg.map(x => `<option value="${x.id}" ${g && g.parent === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}
+    <button class="big" data-act="saveGoal">${g ? 'Сохранить' : 'Добавить'}</button>
+    ${g ? '<button class="danger" data-act="delGoal">Удалить цель</button>' : ''}`);
+}
+
+function celebrate(completed) {
+  const d = S.day, s = dayStat(d.getFullYear(), d.getMonth(), d.getDate());
+  if (completed && s.total && s.done === s.total) { haptic('success'); toast('✨ Идеальный день!'); }
+  else haptic();
+}
+
+// ---------- действия ----------
+document.addEventListener('input', e => {
+  if (e.target.id !== 'note') return;
+  const k = nkey(S.day), n = cache[k] || { m: null, t: '' };
+  n.t = e.target.value; cache[k] = n;
+  $('#saved').textContent = '…';
+  clearTimeout(S.nt); S.ntk = k; S.nt = setTimeout(() => saveNote(k), 700);
+});
+
+document.addEventListener('click', async e => {
+  if (e.target.id === 'sheet') return closeSheet();
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const a = b.dataset.act, id = b.dataset.id, kind = b.dataset.kind;
+  if (a !== 'mood') flushNote();
+
+  if (a === 'pickE' || a === 'pickC') {
+    S.draft[a === 'pickE' ? 'emoji' : 'color'] = b.dataset.v;
+    b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    return haptic();
+  }
+  if (a === 'pickD') {
+    const v = +b.dataset.v, ds = S.draft.days, i = ds.indexOf(v);
+    if (i >= 0) { if (ds.length === 1) return toast('Нужен хотя бы один день'); ds.splice(i, 1); } else ds.push(v);
+    ds.sort(); b.classList.toggle('on', ds.includes(v));
+    return haptic();
+  }
+  if (a === 'tab') { S.tab = b.dataset.tab; S.edit = false; }
+  else if (a === 'prev' || a === 'next') {
+    const s = a === 'next' ? 1 : -1;
+    if (S.tab === 'day' || S.tab === 'notes') S.day.setDate(S.day.getDate() + s);
+    else if (S.tab === 'month') { S.m += s; if (S.m < 0) { S.m = 11; S.y-- } if (S.m > 11) { S.m = 0; S.y++ } }
+    else S.y += s;
+  }
+  else if (a === 'goDay') S.day = new Date(S.day.getFullYear(), S.day.getMonth(), +b.dataset.d);
+  else if (a === 'edit') S.edit = !S.edit;
+  else if (a === 'fab') { if (S.tab === 'day') addSheet(); else goalSheet(S.tab === 'month' ? 'm' : 'y'); return; }
+  else if (a === 'newHabit') return habitSheet();
+  else if (a === 'newTask') return taskSheet(null);
+
+  else if (a === 'tapHabit') {
+    if (S.edit) return habitSheet(cache.habits.find(x => x.id === id));
+    const d = S.day, k = mkey(d.getFullYear(), d.getMonth()), dd = d.getDate();
+    const c = cache[k] || {}, arr = c[id] || [], i = arr.indexOf(dd);
+    if (i >= 0) arr.splice(i, 1); else arr.push(dd);
+    c[id] = arr; cache[k] = c; save(k);
+    celebrate(i < 0); return render();
+  }
+  else if (a === 'saveHabit') {
+    const name = $('#fName').value.trim(); if (!name) return toast('Введи название');
+    const list = cache.habits || [], { emoji, color, days } = S.draft;
+    if (S.draft.id) Object.assign(list.find(x => x.id === S.draft.id), { name, emoji, color, days });
+    else list.push({ id: uid(), name, emoji, color, days });
+    cache.habits = list; save('habits'); closeSheet();
+  }
+  else if (a === 'delHabit') {
+    if (!await ask('Удалить привычку?')) return;
+    cache.habits = cache.habits.filter(x => x.id !== S.draft.id); save('habits'); closeSheet();
+  }
+
+  else if (a === 'tapTask') {
+    const i = +b.dataset.i;
+    if (S.edit) return taskSheet(i);
+    const d = S.day, k = tkeyD(d), dd = d.getDate(), o = cache[k] || {}, t = o[dd][i];
+    t.d = t.d ? 0 : 1; cache[k] = o; save(k);
+    celebrate(!!t.d); return render();
+  }
+  else if (a === 'saveTask') {
+    const text = $('#fName').value.trim(); if (!text) return toast('Введи задачу');
+    const v = $('#fDate').value;
+    const to = v ? new Date(+v.slice(0, 4), +v.slice(5, 7) - 1, +v.slice(8, 10)) : S.draft.from;
+    await putTask(S.draft.from, S.draft.i, to, text); closeSheet();
+    if (to.getTime() !== S.day.getTime()) toast(`📌 Задача на ${to.getDate()} ${MON_G[to.getMonth()]}`);
+  }
+  else if (a === 'taskTomorrow') {
+    const to = new Date(S.draft.from); to.setDate(to.getDate() + 1);
+    await putTask(S.draft.from, S.draft.i, to, null); closeSheet(); toast('Перенесено на завтра →');
+  }
+  else if (a === 'delTask') {
+    if (!await ask('Удалить задачу?')) return;
+    const f = S.draft.from, k = tkeyD(f), o = cache[k] || {}, fd = f.getDate();
+    o[fd].splice(S.draft.i, 1); if (!o[fd].length) delete o[fd];
+    cache[k] = o; save(k); closeSheet();
+  }
+
+  else if (a === 'mood') {
+    const k = nkey(S.day), n = cache[k] || { m: null, t: '' }, v = +b.dataset.v;
+    n.m = n.m === v ? null : v; cache[k] = n;
+    clearTimeout(S.nt); saveNote(k);
+  }
+  else if (a === 'openNote') {
+    const [, Y, M, D] = b.dataset.k.split('_');
+    S.day = new Date(+Y, +M - 1, +D); window.scrollTo(0, 0);
+  }
+
+  else if (a === 'editGoal') return goalSheet(kind, (cache[goalKey(kind)] || []).find(x => x.id === id));
+  else if (a === 'saveGoal') {
+    const name = $('#fName').value.trim(), t = +$('#fTarget').value;
+    if (!name || !(t > 0)) return toast('Введи название и число');
+    const k = goalKey(S.draft.kind), list = cache[k] || [];
+    let g = S.draft.id && list.find(x => x.id === S.draft.id);
+    if (!g) { g = { id: uid(), cur: 0 }; list.push(g); }
+    g.name = name; g.target = t;
+    if ($('#fCur')) g.cur = +$('#fCur').value || 0;
+    const p = $('#fParent'); if (p) g.parent = p.value || undefined;
+    cache[k] = list; save(k); closeSheet();
+  }
+  else if (a === 'delGoal') {
+    if (!await ask('Удалить цель?')) return;
+    const k = goalKey(S.draft.kind); cache[k] = cache[k].filter(x => x.id !== S.draft.id); save(k); closeSheet();
+  }
+  else if (a === 'inc') {
+    const k = goalKey(kind), g = cache[k].find(x => x.id === id);
+    const was = pct(+g.cur || 0, g.target);
+    g.cur = (+g.cur || 0) + 1; save(k);
+    if (was < 100 && pct(g.cur, g.target) >= 100) { haptic('success'); toast('🏆 Цель выполнена!'); return render(); }
+  }
+  haptic(); render();
+});
+
+render();
+</script>
+</body>
+</html>
